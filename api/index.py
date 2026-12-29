@@ -23,6 +23,8 @@ UPSTASH_URL = os.environ.get("UPSTASH_REDIS_REST_URL", "")
 UPSTASH_TOKEN = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "")
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "")
 
+DEFAULT_INTERVAL = 115200  # 32 hours in seconds
+
 
 def redis(*args):
     if not UPSTASH_URL or not UPSTASH_TOKEN:
@@ -52,7 +54,7 @@ def post_market_price(trigger="manual"):
     try:
         stats = core.fetch_stats()
         msg = core.build_market_message(stats)
-        st, resp = core.bale_send(BOT_TOKEN, int(CHANNEL_ID), msg, keyboard=True)
+        st, resp = core.bale_send(BOT_TOKEN, int(CHANNEL_ID), msg)
         ok = st == 200 and resp.get("ok")
         log_event("post:" + trigger, ok,
                   "" if ok else json.dumps(resp, ensure_ascii=False))
@@ -63,8 +65,8 @@ def post_market_price(trigger="manual"):
 
 
 def maybe_scheduled_post():
-    """Called on every webhook hit; posts if interval elapsed (Upstash lock)."""
-    interval = int(redis("GET", "goldchi:interval") or 5400)  # default 90 min
+    """Called on webhook/cron hits; posts if interval elapsed (Upstash lock)."""
+    interval = int(redis("GET", "goldchi:interval") or DEFAULT_INTERVAL)
     enabled = redis("GET", "goldchi:enabled")
     if enabled == "0":
         return
@@ -129,12 +131,12 @@ border-radius:12px;padding:14px;font-size:12px;line-height:1.9;max-height:420px;
 </div>
 <div id="panel" class="hide">
 <h1>🪙 پنل مدیریت گلدچی</h1>
-<p class="sub">ربات قیمت ارز دیجیتال — کانال @GoldChi <span class="badge" id="health">…</span></p>
+<p class="sub">ربات قیمت دلاری ارز دیجیتال — کانال @GoldChi <span class="badge" id="health">…</span></p>
 <div class="grid">
 <div class="glass stat"><div class="n" id="sPosts">-</div><div class="l">📤 کل ارسال‌ها</div></div>
 <div class="glass stat"><div class="n" id="sAuto">-</div><div class="l">⏰ ارسال زمان‌بندی‌شده</div></div>
 <div class="glass stat"><div class="n" id="sLast">-</div><div class="l">🕒 آخرین ارسال</div></div>
-<div class="glass stat"><div class="n" id="sInt">-</div><div class="l">⏱ فاصله ارسال (دقیقه)</div></div>
+<div class="glass stat"><div class="n" id="sInt">-</div><div class="l">⏱ فاصله ارسال (ساعت)</div></div>
 </div>
 <div class="glass">
 <h3 style="margin-bottom:10px">⚙️ عملیات</h3>
@@ -143,7 +145,7 @@ border-radius:12px;padding:14px;font-size:12px;line-height:1.9;max-height:420px;
 <button onclick="act('toggle')" class="ghost" id="btnToggle">⏸ توقف/فعال‌سازی زمان‌بندی</button>
 <button onclick="act('webhook')" class="ghost">🔗 تنظیم مجدد وبهوک</button>
 <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
-<input type="number" id="interval" placeholder="فاصله ارسال به دقیقه (مثلا 90)" style="max-width:260px">
+<input type="number" id="interval" placeholder="فاصله ارسال به ساعت (مثلا 32)" style="max-width:260px">
 <button onclick="setInterval_()">ثبت ⏱</button>
 </div>
 <p id="msg" style="font-size:13px;margin-top:8px;color:var(--acc2)"></p>
@@ -172,9 +174,9 @@ function render(d){
  document.getElementById('sPosts').textContent=d.posts??'-';
  document.getElementById('sAuto').textContent=d.auto??'-';
  document.getElementById('sLast').textContent=faTime(d.last_post);
- document.getElementById('sInt').textContent=Math.round((d.interval||5400)/60);
+ document.getElementById('sInt').textContent=((d.interval||115200)/3600).toFixed(1).replace('.0','');
  document.getElementById('health').textContent=d.enabled==='0'?'⏸ زمان‌بندی متوقف':'✅ فعال';
- document.getElementById('interval').value=Math.round((d.interval||5400)/60);
+ document.getElementById('interval').value=Math.round((d.interval||115200)/3600);
 }
 async function act(a){
  document.getElementById('msg').textContent='در حال انجام…';
@@ -184,9 +186,9 @@ async function act(a){
  const s=await api('status');if(s.ok)render(s);loadLog();
 }
 async function setInterval_(){
- const m=parseInt(document.getElementById('interval').value||'90');
- const d=await api('interval',{minutes:m});
- document.getElementById('msg').textContent=d.ok?'✅ فاصله ارسال ثبت شد: '+m+' دقیقه':'❌ خطا';
+ const h=parseFloat(document.getElementById('interval').value||'32');
+ const d=await api('interval',{minutes:Math.round(h*60)});
+ document.getElementById('msg').textContent=d.ok?'✅ فاصله ارسال ثبت شد: '+h+' ساعت':'❌ خطا';
  const s=await api('status');if(s.ok)render(s);
 }
 async function loadLog(){
@@ -214,7 +216,7 @@ def admin_action(body):
                          or int(redis("GET", "goldchi:last:post:manual") or 0)
                          or int(redis("GET", "goldchi:last:post:cron") or 0)
                          or int(redis("GET", "goldchi:last:post:admin") or 0),
-            "interval": int(redis("GET", "goldchi:interval") or 5400),
+            "interval": int(redis("GET", "goldchi:interval") or DEFAULT_INTERVAL),
             "enabled": redis("GET", "goldchi:enabled") or "1",
         }
     if action == "post":
@@ -227,7 +229,7 @@ def admin_action(body):
         except Exception as e:
             return {"ok": False, "error": str(e)}
     if action == "interval":
-        m = max(5, min(1440, int(body.get("minutes", 90))))
+        m = max(5, min(10080, int(body.get("minutes", 1920))))  # up to 7 days
         redis("SET", "goldchi:interval", str(m * 60))
         return {"ok": True}
     if action == "toggle":
@@ -274,60 +276,60 @@ def handle_update(update):
     if low in ("/start", "start"):
         core.bale_send(BOT_TOKEN, chat_id,
             "🪙 به ربات گلدچی خوش آمدید!\n\n"
-            "📊 دستور /price — قیمت لحظه‌ای ارزهای دیجیتال\n"
+            "📊 دستور /price — قیمت دلاری لحظه‌ای ارزهای دیجیتال\n"
             "ℹ️ دستور /help — راهنما\n\n"
-            "📢 کانال ما: @GoldChi", keyboard=True)
+            "📢 کانال ما: @GoldChi")
         return
     if low in ("/price", "/prices", "price", "قیمت"):
         try:
             stats = core.fetch_stats()
             core.bale_send(BOT_TOKEN, chat_id,
-                           core.build_market_message(stats), keyboard=True)
+                           core.build_market_message(stats))
             log_event("cmd:price", True, user_id)
         except Exception as e:
             core.bale_send(BOT_TOKEN, chat_id,
-                           "⚠️ خطا در دریافت قیمت. کمی بعد دوباره تلاش کنید.",
-                           keyboard=False)
+                           "⚠️ خطا در دریافت قیمت. کمی بعد دوباره تلاش کنید.")
             log_event("cmd:price", False, str(e))
         return
     if low in ("/help", "help", "راهنما"):
         core.bale_send(BOT_TOKEN, chat_id,
             "ℹ️ راهنمای گلدچی\n\n"
-            "/price 📊 قیمت لحظه‌ای ۸ ارز محبوب (تومان + تتر)\n"
+            "/price 📊 قیمت دلاری ۸ ارز محبوب + تتر\n"
             "/id 🆔 نمایش شناسه چت\n\n"
-            "📢 @GoldChi", keyboard=True)
+            "📢 @GoldChi")
         return
     if low == "/id":
         core.bale_send(BOT_TOKEN, chat_id,
-                       "🆔 شناسه شما: %s\n🆔 شناسه چت: %s" % (user_id, chat_id),
-                       keyboard=False)
+                       "🆔 شناسه شما: %s\n🆔 شناسه چت: %s" % (user_id, chat_id))
         return
     if user_id == str(ADMIN_ID):
         if low in ("/post", "/send"):
             ok, _ = post_market_price("manual")
             core.bale_send(BOT_TOKEN, chat_id,
                            "✅ پیام قیمت به کانال ارسال شد." if ok
-                           else "❌ ارسال ناموفق بود.", keyboard=False)
+                           else "❌ ارسال ناموفق بود.")
             return
         if low == "/status":
             last = redis("GET", "goldchi:last:post:auto") or "0"
-            iv = redis("GET", "goldchi:interval") or "5400"
+            iv = redis("GET", "goldchi:interval") or str(DEFAULT_INTERVAL)
             en = redis("GET", "goldchi:enabled") or "1"
             core.bale_send(BOT_TOKEN, chat_id,
-                "📊 وضعیت ربات\n⏱ فاصله: %s دقیقه\n%s\n🕒 آخرین ارسال خودکار: %s"
-                % (int(iv) // 60, "✅ فعال" if en != "0" else "⏸ متوقف",
-                   time.strftime("%Y-%m-%d %H:%M", time.gmtime(int(last)))),
-                keyboard=False)
+                "📊 وضعیت ربات\n⏱ فاصله: %s ساعت\n%s\n🕒 آخرین ارسال خودکار: %s"
+                % (round(int(iv) / 3600, 1),
+                   "✅ فعال" if en != "0" else "⏸ متوقف",
+                   time.strftime("%Y-%m-%d %H:%M", time.gmtime(int(last)))))
             return
         if low.startswith("/interval"):
             try:
-                m = max(5, min(1440, int(text.split()[1])))
+                # /interval 32  → hours
+                h = float(text.split()[1])
+                m = max(5, min(10080, int(h * 60)))
                 redis("SET", "goldchi:interval", str(m * 60))
                 core.bale_send(BOT_TOKEN, chat_id,
-                               "✅ فاصله ارسال: %d دقیقه" % m, keyboard=False)
+                               "✅ فاصله ارسال: %s ساعت" % round(m / 60, 1))
             except Exception:
                 core.bale_send(BOT_TOKEN, chat_id,
-                               "فرمت: /interval 90", keyboard=False)
+                               "فرمت: /interval 32  (به ساعت)")
             return
 
 
