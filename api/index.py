@@ -12,6 +12,7 @@ from urllib.parse import urlparse, parse_qs
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import goldchi_core as core
+from routing import effective_path
 
 BOT_TOKEN = os.environ.get("BALE_BOT_TOKEN", "")
 CHANNEL_ID = os.environ.get("CHANNEL_ID", "5107422630")
@@ -155,7 +156,7 @@ border-radius:12px;padding:14px;font-size:12px;line-height:1.9;max-height:420px;
 <script>
 let PW='';
 async function api(action,extra){
- const r=await fetch('/api/admin',{method:'POST',headers:{'Content-Type':'application/json'},
+ const r=await fetch('/api/index?__path=/api/admin',{method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify(Object.assign({password:PW,action},extra||{}))});
  return r.json();
 }
@@ -350,9 +351,7 @@ class handler(BaseHTTPRequestHandler):
             return {}
 
     def do_GET(self):
-        p = urlparse(self.path)
-        q = parse_qs(p.query)
-        path = p.path.rstrip("/")
+        path, q = effective_path(self.headers, self.path)
         if path in ("", "/api", "/api/index", "/admin", "/api/admin"):
             self._send(200, ADMIN_PAGE.encode("utf-8"),
                        "text/html; charset=utf-8")
@@ -396,7 +395,7 @@ class handler(BaseHTTPRequestHandler):
         self._send(404, {"ok": False, "error": "not found"})
 
     def do_POST(self):
-        path = urlparse(self.path).path.rstrip("/")
+        path, _q = effective_path(self.headers, self.path)
         if path == "/api/webhook":
             if WEBHOOK_SECRET:
                 got = self.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
