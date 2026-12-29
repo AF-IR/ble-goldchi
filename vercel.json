@@ -7,12 +7,8 @@
   },
   "rewrites": [
     { "source": "/", "destination": "/api/index" },
-    { "source": "/admin", "destination": "/api/index" },
-    { "source": "/api/webhook", "destination": "/api/index" },
-    { "source": "/api/admin", "destination": "/api/index" },
-    { "source": "/api/cron", "destination": "/api/index" },
-    { "source": "/api/health", "destination": "/api/index" },
-    { "source": "/api/setup", "destination": "/api/index" }
+    { "source": "/admin", "destination": "/api/index/admin" },
+    { "source": "/api/:path*", "destination": "/api/index/:path*" }
   ],
   "crons": [
     { "path": "/api/cron", "schedule": "0 3 * * *" }
