@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""GoldChi core: prices, message formatting, Bale API, Upstash Redis helpers."""
+"""GoldChi core v2: USD-only compact prices, tether first, hashtags, no buttons."""
 import json
 import time
 import urllib.request
@@ -30,6 +30,7 @@ WATERMARK_TEXT = (
     "📢 قیمت جهانی رو از دست نده گلد چی\n"
     "🔗 ble.ir/join/HaifASLDFZ\n"
     "🔗 @GoldChi\n"
+    "#گلدچی #ارزدیجیتال #قیمت_دلاری\n"
     + LINE
 )
 
@@ -57,17 +58,13 @@ def http_json(url, method="GET", headers=None, data=None, timeout=20):
 
 # ---------------- Nobitex ----------------
 def fetch_stats():
+    """Crypto prices in USDT + tether price in toman (from rls)."""
     url = NOBITEX + "/market/stats?" + urllib.parse.urlencode(
-        {"srcCurrency": SRC, "dstCurrency": "rls,usdt"})
+        {"srcCurrency": SRC + ",usdt", "dstCurrency": "usdt,rls"})
     st, d = http_json(url)
     if st != 200 or d.get("status") != "ok":
         raise RuntimeError("nobitex stats failed: %s %s" % (st, d))
     return d["stats"]
-
-
-def _toman(rls_str):
-    """Rials string -> toman int."""
-    return int(round(float(rls_str) / 10.0))
 
 
 def _fmt_toman(v):
@@ -83,13 +80,16 @@ def _fmt_usdt(v):
     return "{:.5f}".format(v).rstrip("0").rstrip(".")
 
 
-def _change_emoji(c):
+def _change_icon(c):
+    """🚀 for very big rises (>=5%), 🟢 up, 🔴 down, ⚪️ flat."""
     c = float(c)
+    if c >= 5:
+        return "🚀 +"
     if c > 0:
-        return "🟢 ▲ +"
+        return "🟢 +"
     if c < 0:
-        return "🔴 ▼ "
-    return "⚪️ ▬ "
+        return "🔴 "
+    return "⚪️ "
 
 
 def build_market_message(stats):
@@ -100,34 +100,30 @@ def build_market_message(stats):
     date_s = "%d %s %d" % (jd, fa_months[jm - 1], jy)
     time_s = now.strftime("%H:%M")
 
-    head = (LINE + "\n"
-            "🪙 وضعیت بازار ارز دیجیتال | گلدچی 🪙\n"
-            "🗓 %s  ⏰ %s (تهران)\n"
-            "📡 منبع: نوبیتکس\n" % (date_s, time_s) + LINE + "\n\n")
-    rows = []
+    lines = [LINE,
+             "🪙 قیمت دلاری ارز دیجیتال | گلدچی",
+             "🗓 %s ⏰ %s" % (date_s, time_s),
+             LINE]
+
+    # Tether first (toman)
+    t = stats.get("usdt-rls")
+    if t:
+        toman = _fmt_toman(int(round(float(t["latest"]) / 10.0)))
+        ch = t.get("dayChange", "0")
+        lines.append("💵 تتر (USDT): %s تومان  %s%s%%"
+                     % (toman, _change_icon(ch), ch))
+        lines.append("")
+
+    # Crypto — one compact line each, USD only
     for key, emoji, fa, sym in COINS:
-        r = stats.get(key + "-rls")
         u = stats.get(key + "-usdt")
-        if not r:
+        if not u:
             continue
-        toman = _fmt_toman(_toman(r["latest"]))
-        ch = r.get("dayChange", "0")
-        line1 = "%s %s (%s)" % (emoji, fa, sym)
-        line2 = "💵 %s تومان" % toman
-        parts = ["%s%s%%" % (_change_emoji(ch), ch)]
-        if u:
-            parts.append("🌍 $%s" % _fmt_usdt(u["latest"]))
-        rows.append(line1 + "\n" + line2 + "\n" + "  ".join(parts))
-    body = "\n\n".join(rows)
-    foot = "\n\n" + LINE + "\n📊 قیمت‌ها لحظه‌ای از صرافی نوبیتکس | تومان"
-    return head + body + foot + WATERMARK_TEXT
+        ch = u.get("dayChange", "0")
+        lines.append("%s %s: $%s  %s%s%%"
+                     % (emoji, sym, _fmt_usdt(u["latest"]), _change_icon(ch), ch))
 
-
-def build_watermark_keyboard():
-    return {"inline_keyboard": [
-        [{"text": "🔗 عضویت در گلدچی", "url": "https://ble.ir/join/HaifASLDFZ"}],
-        [{"text": "📢 کانال گلدچی", "url": "https://ble.ir/GoldChi"}],
-    ]}
+    return "\n".join(lines) + WATERMARK_TEXT
 
 
 # ---------------- Bale ----------------
@@ -137,10 +133,9 @@ def bale_call(token, method, payload=None):
                      data=payload if payload is not None else None)
 
 
-def bale_send(token, chat_id, text, keyboard=True):
+def bale_send(token, chat_id, text, keyboard=False):
+    """v2: glass inline buttons removed — plain message only."""
     payload = {"chat_id": chat_id, "text": text}
-    if keyboard:
-        payload["reply_markup"] = build_watermark_keyboard()
     return bale_call(token, "sendMessage", payload)
 
 
