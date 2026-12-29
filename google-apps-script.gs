@@ -1,18 +1,16 @@
 /**
  * ⏰ GoldChi Scheduler — Google Apps Script
  * ------------------------------------------------------------
- * این اسکریپت هر ۱۵ دقیقه سایت ربات را صدا می‌زند.
- * خود سایت با استفاده از Upstash Redis بررسی می‌کند که آیا فاصله
- * ارسال (پیش‌فرض ۹۰ دقیقه، قابل تنظیم از پنل ادمین) گذشته یا نه؛
- * اگر گذشته باشد پیام قیمت را به کانال @GoldChi می‌فرستد.
+ * این اسکریپت هر ۱ ساعت سایت ربات را صدا می‌زند.
+ * خود سایت با Upstash Redis بررسی می‌کند که آیا فاصله ارسال
+ * (پیش‌فرض ۳۲ ساعت، قابل تنظیم از پنل ادمین) گذشته یا نه؛
+ * اگر گذشته باشد پیام قیمت دلاری را به کانال @GoldChi می‌فرستد.
  *
  * 🛠 راه‌اندازی (یک‌بار):
  * 1) به https://script.google.com بروید و یک پروژه جدید بسازید.
  * 2) این کد را کامل جای‌گذاری کنید.
  * 3) تابع setupTrigger را یک‌بار Run کنید (اجازه دسترسی بدهید).
- * 4) تمام! هر ۱۵ دقیقه بررسی می‌شود و هر ۹۰ دقیقه پست می‌شود.
- *
- * نکته: BASE_URL را بعد از دیپلوی نهایی Vercel به دامنه پروژه تغییر دهید.
+ * 4) تمام! هر ساعت بررسی می‌شود و هر ۳۲ ساعت پست می‌شود.
  */
 
 var BASE_URL = 'https://ble-goldchi.vercel.app';
@@ -35,15 +33,14 @@ function forcePost() {
   Logger.log('status=%s body=%s', res.getResponseCode(), res.getContentText());
 }
 
-/** یک‌بار اجرا کنید تا تریگر هر ۱۵ دقیقه ساخته شود */
+/** یک‌بار اجرا کنید تا تریگر هر ۱ ساعت ساخته شود */
 function setupTrigger() {
-  // حذف تریگرهای قبلی این تابع تا تکراری نشود
   var triggers = ScriptApp.getProjectTriggers();
   for (var i = 0; i < triggers.length; i++) {
     if (triggers[i].getHandlerFunction() === 'pingScheduler') {
       ScriptApp.deleteTrigger(triggers[i]);
     }
   }
-  ScriptApp.newTrigger('pingScheduler').timeBased().everyMinutes(15).create();
-  Logger.log('✅ Trigger created: every 15 minutes');
+  ScriptApp.newTrigger('pingScheduler').timeBased().everyHours(1).create();
+  Logger.log('✅ Trigger created: every 1 hour');
 }
